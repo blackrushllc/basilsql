@@ -9,6 +9,10 @@ BasilSQL is a flexible, AI-powered data exploration dashboard. It allows you to 
 - **Windowed Workspace**: Multitasking interface for data exploration.
 - **Pluggable Architecture**: Easily swap databases, auth methods, and AI models.
 
+## Demo
+
+[image:]
+
 ## Installation
 
 1. **Prerequisites**:
