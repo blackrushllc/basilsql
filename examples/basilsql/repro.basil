@@ -1,0 +1,4 @@
+LET x% = 42
+PRINT "STR$(x%) = "; STR$(x%)
+LET s$ = "123"
+PRINT "VAL(s$) = "; VAL(s$)

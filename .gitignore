@@ -1,0 +1,18 @@
+# JetBrains IDEs (IntelliJ IDEA, WebStorm, etc.)
+.idea/
+*.iml
+
+# OS-specific files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Log files
+*.log
+
+# Build artifacts
+*.basilx
+# Framework configuration and local storage
+env.txt
+.basil/basilsql/
+

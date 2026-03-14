@@ -1,0 +1,52 @@
+#CGI_NO_HEADER
+#include "../lib/basilsql_cgi.basil"
+#include "../lib/basilsql_auth.basil"
+
+// 1) Auth
+IF RequireAuth%() == 0 THEN
+    EmitAuthError();
+    EXIT
+END
+
+LET params = CGI.JSON_DATA()
+LET user$ = params.GET("user", "guest")
+IF user$ == NULL OR user$ == "null" THEN LET user$ = "guest"
+
+// 2) List files in .basil/basilsql/conversations/
+MKDIRS%(".basil/basilsql/conversations/")
+LET listFile$ = ".basil/basilsql/temp_conv_list_" + user$ + ".txt"
+
+// Use /O-D to sort by date (newest first)
+SHELL "dir /B /O-D .basil\\basilsql\\conversations\\" + user$ + "_*.json > " + listFile$
+
+// 3) Read the list
+LET h% = FOPEN(listFile$, "r")
+IF h% < 0 THEN
+    SendJson(200, "[]")
+    EXIT
+END
+
+LET conversations = []
+WHILE FEOF(h%) == 0
+    LET filename$ = FREADLINE$(h%)
+    IF LEN(filename$) > 0 THEN
+        LET filePath$ = ".basil/basilsql/conversations/" + filename$
+        LET fh% = FOPEN(filePath$, "r")
+        IF fh% >= 0 THEN
+            LET content$ = FREAD$(fh%, 10000)
+            FCLOSE(fh%)
+            TRY
+                LET meta = JSON.PARSE(content$)
+                LET conversations[LEN(conversations)] = meta
+            CATCH err$
+                // Skip invalid JSON
+            END TRY
+        END
+    END
+END
+FCLOSE(h%)
+
+// Cleanup temp file
+SHELL "del " + listFile$
+
+SendJson(200, JSON.STRINGIFY(conversations))

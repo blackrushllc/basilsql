@@ -1,0 +1,129 @@
+#CGI_NO_HEADER
+#include "../lib/basilsql_config.basil"
+#include "../lib/basilsql_cgi.basil"
+#include "../lib/basilsql_auth.basil"
+#include "../lib/basilsql_ai_chat.basil"
+
+// POST /api/chat
+// Natural language chat with context and persistence
+
+// 1) Auth
+IF RequireAuth%() == 0 THEN
+    EmitAuthError()
+    EXIT
+END
+
+// 2) Body
+LET params = CGI.JSON_DATA()
+
+// If no params (e.g. JSON body), try parsing REQUEST_BODY$
+IF params.HAS("prompt") == 0 AND params.HAS("conversation_id") == 0 THEN
+    TRY
+        LET body$ = REQUEST_BODY$()
+        IF LEN(body$) > 0 THEN
+            LET params = JSON.PARSE(body$)
+        END
+    CATCH err$
+        // Fallback to empty params
+    END TRY
+END
+
+LET prompt$ = params.GET("prompt", "")
+LET convId$ = params.GET("conversation_id", "")
+LET context$ = params.GET("context", "")
+LET user$ = params.GET("user", "guest")
+LET newTitle$ = params.GET("new_title", "")
+LET model$ = params.GET("model", "")
+
+// Normalize null values (from JSON null) to empty strings
+IF prompt$ == NULL OR prompt$ == "null" THEN LET prompt$ = ""
+IF convId$ == NULL OR convId$ == "null" THEN LET convId$ = ""
+IF context$ == NULL OR context$ == "null" THEN LET context$ = ""
+IF user$ == NULL OR user$ == "null" THEN LET user$ = "guest"
+IF newTitle$ == NULL OR newTitle$ == "null" THEN LET newTitle$ = ""
+IF model$ == NULL OR model$ == "null" THEN LET model$ = ""
+
+IF LEN(prompt$) == 0 AND LEN(convId$) == 0 AND LEN(newTitle$) == 0 THEN
+    SendJson(400, JSON.STRINGIFY({ "ok": false, "error": "bad_request" }))
+    EXIT
+END
+
+// 3) Create conversation if needed
+
+IF LEN(convId$) == 0 AND LEN(prompt$) > 0 THEN
+    LET convId$ = AI.CONVERSATION.CREATE$()
+END
+
+// 4) Execute AI or just rename
+
+LET res$ = ""
+
+IF LEN(prompt$) > 0 THEN
+    LET res$ = MakeChatResponseJson$(prompt$, convId$, context$, model$)
+ELSE
+    IF LEN(convId$) > 0 THEN
+        LET res$ = JSON.STRINGIFY({
+            "ok": true,
+            "response": { "text": "OK" },
+            "conversation_id": convId$
+        })
+    ELSE
+        SendJson(400, JSON.STRINGIFY({ "ok": false, "error": "conversation_id required for rename" }))
+        EXIT
+    END
+END
+// 5) Handle errors
+
+LET resParsed = JSON.PARSE(res$)
+IF resParsed["ok"] == 0 THEN
+    SendJson(200, res$)
+    EXIT
+END
+
+// 6) Persistence of the conversation ID for the user
+// Store metadata in .basil/basilsql/conversations/
+IF LEN(convId$) > 0 THEN
+    MKDIRS%(".basil/basilsql/conversations/")
+    LET metaPath$ = ".basil/basilsql/conversations/" + user$ + "_" + convId$ + ".json"
+    
+    // Check if we already have this conversation file
+    LET h% = FOPEN(metaPath$, "r")
+    LET existingTitle$ = ""
+    IF h% >= 0 THEN
+        LET content$ = FREAD$(h%, 10000)
+        FCLOSE(h%)
+        TRY
+            LET meta = JSON.PARSE(content$)
+            LET existingTitle$ = meta.GET("title", "")
+        CATCH err$
+        END TRY
+    END
+
+    LET title$ = existingTitle$
+   IF LEN(newTitle$) > 0 THEN
+        LET title$ = newTitle$
+    ELSE
+        IF LEN(title$) == 0 THEN
+            LET title$ = prompt$
+            // Summarize/Abbreviate if it's the first question
+            IF LEN(title$) > 60 THEN
+                LET title$ = MID$(title$, 1, 57) + "..."
+            END
+        END
+    END
+
+    LET metaData = {
+        "user": user$,
+        "conversation_id": convId$,
+        "title": title$,
+        "last_updated": DATE$() + " " + TIME$()
+    }
+    LET h% = FOPEN(metaPath$, "w")
+    IF h% >= 0 THEN
+        FWRITELN(h%, JSON.STRINGIFY(metaData))
+        FCLOSE(h%)
+    END
+END
+
+// 7) Response
+SendJson(200, res$)

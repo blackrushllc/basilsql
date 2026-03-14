@@ -1,0 +1,1 @@
+{"sql":"SELECT COUNT(*) FROM patients WHERE name = ? AND deleted_at IS NULL","params":["smith"],"mode":"value","title":"Patient Count Named Smith","explanation":"Counting patients with the name 'smith'.","columns":["count"]}

@@ -1,0 +1,32 @@
+#CGI_NO_HEADER
+#include "/web/api/basilsql-dashboard/cgi/lib/basilsql_config.basil"
+
+PRINTLN "--- BasilSQL Smoke Test: Database Connectivity ---"
+
+LET dsn$ = BasilsqlDsn$();
+LET ca$ = BasilsqlRootCertPath$();
+
+PRINTLN "Connecting to: ", dsn$
+IF LEN(ca$) > 0 THEN
+    PRINTLN "Using Root CA: ", ca$
+ELSE
+    PRINTLN "Using default system trust (or no SSL CA path set)."
+END
+
+TRY
+    DIM db@ AS DB_MYSQL(dsn$)
+    
+    IF LEN(ca$) > 0 THEN
+        db@.RootCertPath$ = ca$
+    END
+    
+    LET res$ = db@.Query$("SELECT version() AS v", []);
+    PRINTLN "Connection successful!"
+    PRINTLN "Database version: ", res$
+    
+CATCH e$
+    PRINTLN "Connection failed!"
+    PRINTLN "Error: ", e$
+END TRY
+
+PRINTLN "--- Smoke Test Complete ---"

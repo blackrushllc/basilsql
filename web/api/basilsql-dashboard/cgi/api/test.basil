@@ -1,0 +1,18 @@
+#include "../lib/basilsql_config.basil"
+#include "../lib/basilsql_cgi.basil"
+#include "../lib/basilsql_sql_guard.basil"
+#include "../lib/basilsql_ai_sql.basil"
+
+PRINTLN "\n[DEBUG] Executing query against: ", BasilsqlDsn$();
+PRINTLN "\n";
+LET rows$ = "[]";
+LET dbErr$ = "";
+
+DIM db@ AS DB_MYSQL(BasilsqlDsn$());
+BasilsqlConfigureDb(db@);
+LET params@ = ["%z%"];
+LET sql$ = "SELECT COUNT(*) FROM patients WHERE name LIKE ? AND deleted_at IS NULL LIMIT 200";
+LET rows$ = db@.Query$(sql$, params@);
+
+PRINTLN "\nSQL Used: ", sql$;
+PRINTLN "\nRows returned (JSON): ", rows$;

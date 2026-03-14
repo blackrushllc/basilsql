@@ -1,0 +1,1 @@
+{"sql":"SELECT id, balance, amount_billed, status FROM patients WHERE deleted_at IS NULL LIMIT 5","params":[],"mode":"table","title":"First 5 Patients","explanation":"Listing the first 5 active patients.","columns":["id","balance","amount_billed","status"]}

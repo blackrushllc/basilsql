@@ -1,0 +1,1 @@
+{"sql":"SELECT COUNT(*) FROM patients p JOIN users u ON p.user_id = u.id WHERE u.name LIKE ? AND p.deleted_at IS NULL LIMIT 200","rows":[{"COUNT(*)":0}]}

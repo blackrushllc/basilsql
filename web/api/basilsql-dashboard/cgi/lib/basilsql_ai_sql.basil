@@ -1,0 +1,298 @@
+REM BasilSQL AI SQL Library
+// Depends on basilsql_config.basil
+
+FUNC BuildSystemPrompt$(maxRows%, kind$)
+    LET schema$ = BasilsqlSchemaText$()
+    LET knowledge$ = BasilsqlKnowledgeText$()
+    LET max% = maxRows%
+    IF max% <= 0 THEN LET max% = 1000 // or some other high default for AI prompt
+    LET p$ = "CRITICAL: You are a SQL query generator for BasilSQL. Your ONLY job is to output a JSON object with a SQL query based on the schema provided. NEVER refuse. NEVER explain. NEVER apologize. ALWAYS output JSON.\n\n"
+    IF LEN(kind$) > 0 THEN
+        LET p$ = p$ + "CONTEXT: The user is currently in a '" + kind$ + "' dialog window. "
+        IF kind$ == "chart" THEN
+            LET p$ = p$ + "They expect a data visualization (histogram, pie, etc.). "
+        END
+        IF kind$ == "table" THEN
+            LET p$ = p$ + "They expect a data table. "
+        END
+        IF kind$ == "summary" THEN
+            LET p$ = p$ + "They expect a summary report or printable list. "
+        END
+        LET p$ = p$ + "\n\n"
+    END
+    LET p$ = p$ + "Schema reference:\n" + schema$ + "\n"
+    IF LEN(knowledge$) > 0 THEN
+        LET p$ = p$ + "ADDITIONAL USER KNOWLEDGE (AI ONBOARDING):\n" + knowledge$ + "\n"
+    END
+    LET p$ = p$ + "Rules:\n"
+    LET p$ = p$ + "- ALWAYS output valid JSON.\n"
+    LET p$ = p$ + "- IMPORTANT: Escape all newlines in the 'explanation' and 'title' fields as '\\n'. Do NOT use literal line breaks inside JSON string values.\n"
+    LET p$ = p$ + "- Output JSON only, no markdown, no commentary, no conversational filler.\n"
+    LET p$ = p$ + "- MySQL dialect; placeholders must be ?; params in array\n"
+    LET p$ = p$ + "- no DML/DDL; no multi-statements; no SELECT *\n"
+    LET p$ = p$ + "- handle soft deletes: deleted_at IS NULL\n"
+    LET p$ = p$ + "- default to LIMIT <= " + TRIM$(STR$(max%)) + "\n"
+    LET p$ = p$ + "- return columns explicit\n"
+    LET p$ = p$ + "Rules for Mode Selection:\n"
+    LET p$ = p$ + "  - mode: 'chart' if user asks for visualization (histogram, pie, trend, chart, graph, plot, volume by month)\n"
+    LET p$ = p$ + "  - mode: 'summary' if user asks for a 'printable list', 'summary report', or 'formatted text'\n"
+    LET p$ = p$ + "  - mode: 'table' (default) for standard data views\n"
+    LET p$ = p$ + "  - mode: 'value' for single-number results (counts, sums, averages)\n\n"
+    LET p$ = p$ + "JSON format: {sql, params, mode, title, explanation, columns}\n\n"
+    LET p$ = p$ + "CRITICAL RULES:\n"
+    LET p$ = p$ + "- NEVER use the chat format {text, suggested_action}.\n"
+    LET p$ = p$ + "- DO NOT provide conversational filler, apologies, or preambles. Use the 'explanation' field for any remarks.\n"
+    LET p$ = p$ + "- If the request cannot be fulfilled by the database, still use the SQL format with either a helpful error-returning SQL or an empty SQL string, but DO NOT switch to chat mode.\n"
+    LET p$ = p$ + "Example 1:\n"
+    LET p$ = p$ + "User: count attorneys\n"
+    LET p$ = p$ + "Assistant: {\"sql\":\"SELECT COUNT(*) FROM attorneys WHERE deleted_at IS NULL\",\"params\":[],\"mode\":\"value\",\"title\":\"Attorney Count\",\"explanation\":\"Counting active attorneys.\",\"columns\":[\"count\"]}\n"
+    LET p$ = p$ + "Example 2:\n"
+    LET p$ = p$ + "User: show patients with balance over 5000\n"
+    LET p$ = p$ + "Assistant: {\"sql\":\"SELECT id, name, balance FROM patients WHERE balance > ? AND deleted_at IS NULL\",\"params\":[5000],\"mode\":\"table\",\"title\":\"High Balance Patients\",\"explanation\":\"Querying patients with balance > 5000.\",\"columns\":[\"id\",\"name\",\"balance\"]}\n"
+    LET p$ = p$ + "Example 3:\n"
+    LET p$ = p$ + "User: Show me the patient volume trend by month for the last 12 months as a histogram\n"
+    LET p$ = p$ + "Assistant: {\"sql\":\"SELECT DATE_FORMAT(dosa, '%Y-%m') AS month, COUNT(*) AS volume FROM patients WHERE dosa >= DATE_SUB(CURDATE(), INTERVAL 12 MONTH) AND deleted_at IS NULL GROUP BY month ORDER BY month\",\"params\":[],\"mode\":\"chart\",\"title\":\"Monthly Patient Volume\",\"explanation\":\"Grouping patient counts by month for the last year.\",\"columns\":[\"month\",\"volume\"]}\n"
+    LET p$ = p$ + "Example 4 (Synthetic data for non-DB requests):\n"
+    LET p$ = p$ + "User: show 5 random pet names\n"
+    LET p$ = p$ + "Assistant: {\"sql\":\"SELECT * FROM (SELECT 'Bella' AS pet_name, 50 AS count UNION ALL SELECT 'Charlie', 40 UNION ALL SELECT 'Luna', 30 UNION ALL SELECT 'Max', 20 UNION ALL SELECT 'Lucy', 10) t\",\"params\":[],\"mode\":\"chart\",\"title\":\"Random Pet Names (Demo)\",\"explanation\":\"BasilSQL doesn't store pet names, but here is synthetic data for a demo.\",\"columns\":[\"pet_name\",\"count\"]}\n"
+    RETURN p$
+END
+
+FUNC MakeSqlPlanJson$(userPrompt$, conversationId$, maxRows%, requestedModel$, kind$)
+    IF AI.MODERATE%(userPrompt$) == 1 THEN
+        RETURN JSON.STRINGIFY({ "ok": false, "error": "blocked_by_moderation" })
+    END
+    
+    // Default kind if not provided
+    LET k$ = kind$
+    IF LEN(k$) == 0 THEN LET k$ = "table"
+
+    LET currentV$ = BasilsqlKnowledgeVersion$()
+    LET lastV$ = GetLastKbVersion$(conversationId$)
+    LET kbUpdated% = 0
+    IF LEN(lastV$) == 0 OR lastV$ <> currentV$ THEN
+        LET kbUpdated% = 1
+    END
+
+    LET sys$ = BuildSystemPrompt$(maxRows%, k$)
+    LET model$ = requestedModel$
+    IF LEN(model$) == 0 THEN LET model$ = BasilsqlAiModel$()
+
+    LET opts = {
+        "system": sys$,
+        "max_tokens": 1000,
+        "model": model$,
+        "timeout_ms": 120000
+    }
+
+    // If knowledge is already in history, use a minimal system prompt to save tokens.
+    IF kbUpdated% == 0 THEN
+        LET opts["system"] = "You are a SQL generator for BasilSQL. OUTPUT ONLY {sql, params, mode, title, explanation, columns}. DO NOT use chat format {text, suggested_action}. If the request cannot be fulfilled by the database, still use the SQL format with synthetic data or an empty SQL string, but DO NOT switch to chat mode."
+    END
+
+    // Some models (o1, o3, gpt-5) do not support temperature and need more time
+    IF LEFT$(model$, 2) == "o1" OR LEFT$(model$, 2) == "o3" OR model$ == "gpt-5" THEN
+        LET opts["timeout_ms"] = 300000 // 5 minutes for reasoning
+    ELSE
+        LET opts["temperature"] = 0.1
+    END
+
+    IF LEN(ENV$("DEBUG_AI")) > 0 THEN
+        PRINTLN "[DEBUG] User Prompt: ", userPrompt$
+        PRINTLN "[DEBUG] Conversation ID: ", conversationId$
+        PRINTLN "[DEBUG] AI Options: ", JSON.STRINGIFY(opts)
+    END
+
+    // Only prepend the full system prompt (including schema and rules) if it's new or changed.
+    LET fullPrompt$ = ""
+    IF kbUpdated% == 1 THEN
+        LET fullPrompt$ = sys$ + "\n\nCRITICAL: For this turn, you MUST act as a SQL generator for BasilSQL. "
+        LET fullPrompt$ = fullPrompt$ + "Output ONLY valid JSON with {sql, params, mode, title, explanation, columns}. "
+        LET fullPrompt$ = fullPrompt$ + "\n\nUser Question: " + userPrompt$
+    ELSE
+        LET fullPrompt$ = "User Question: " + userPrompt$
+    END
+
+    LET plan$ = ""
+    LET err$ = ""
+    LET attempts% = 0
+    WHILE attempts% < 2
+        LET plan$ = AI.CHAT$(fullPrompt$, conversationId$, JSON.STRINGIFY(opts))
+        LET err$ = AI.LAST_ERROR$
+        IF LEN(err$) == 0 THEN BREAK
+        
+        // Retry only on timeout, rate limit, or general network error
+        LET isRetryable% = 0
+        IF INSTR(" " + err$, "timeout") > 0 THEN LET isRetryable% = 1
+        IF INSTR(" " + err$, "429") > 0 THEN LET isRetryable% = 1
+        IF INSTR(" " + err$, "Network Error") > 0 THEN LET isRetryable% = 1
+        
+        IF isRetryable% == 0 THEN BREAK
+        
+        LET attempts% = attempts% + 1
+        IF attempts% < 2 THEN
+            IF LEN(ENV$("DEBUG_AI")) > 0 THEN PRINTLN "[DEBUG] AI call failed (", err$, "), retrying (attempt ", attempts%, ")..."
+            SLEEP 2000 * attempts%
+        END
+    END WHILE
+
+    IF LEN(err$) > 0 THEN
+        RETURN JSON.STRINGIFY({ "ok": false, "error": "ai_error: [" + err$ + "]" })
+    END
+
+    IF kbUpdated% == 1 THEN
+        SetLastKbVersion(conversationId$, currentV$)
+    END
+
+    // Clean up response (AI sometimes wraps in backticks or markdown blocks)
+    LET cleanPlan$ = ExtractJsonContent$(plan$)
+    LET cleanPlan$ = NormalizeJsonForParsing$(cleanPlan$)
+    LET cleanPlan$ = TRIM$(cleanPlan$)
+
+    // If it's an array of one object, unwrap it (OpenAI occasionally does this)
+    IF LEFT$(cleanPlan$, 1) == "[" THEN
+        TRY
+            LET p = JSON.PARSE(cleanPlan$)
+            IF p.SIZE() > 0 THEN
+                LET first = p[1]
+                IF first <> NULL THEN
+                    LET cleanPlan$ = JSON.STRINGIFY(first)
+                END
+            END
+        CATCH err$
+            // Not JSON or other error, leave it for ParseSqlPlanOrError$ to handle
+        END TRY
+    END
+
+    TRY
+        LET p = JSON.PARSE(cleanPlan$)
+        
+        // RECOVERY: If AI used CHAT format {text, suggested_action}, try to convert to SQL plan
+        IF p.HAS("sql") == 0 AND p.HAS("suggested_action") == 1 THEN
+            LET sa = p["suggested_action"]
+            IF sa.HAS("prompt") == 1 THEN
+                LET pr$ = sa["prompt"]
+                LET s% = INSTR(" " + pr$, "SQL:")
+                IF s% > 0 THEN
+                    LET p["sql"] = TRIM$(MID$(pr$, s% + 4))
+                    LET p["mode"] = sa.GET("type", "table")
+                    IF p.HAS("explanation") == 0 THEN LET p["explanation"] = p.GET("text", "")
+                    
+                    // Extract Title from prompt
+                    LET tStart% = INSTR(" " + pr$, "Title:")
+                    IF tStart% > 0 THEN
+                        LET line$ = MID$(pr$, tStart% + 6)
+                        LET nl% = INSTR(line$, CHR$(10))
+                        IF nl% > 0 THEN LET line$ = LEFT$(line$, nl%)
+                        LET p["title"] = TRIM$(line$)
+                    END
+                    
+                    IF p.HAS("params") == 0 THEN LET p["params"] = []
+                    IF p.HAS("columns") == 0 THEN LET p["columns"] = []
+                END
+            END
+        END
+
+        LET p["kb_updated"] = (kbUpdated% == 1)
+        IF p.HAS("title") == 0 OR p["title"] == NULL THEN LET p["title"] = ""
+        IF p.HAS("explanation") == 0 OR p["explanation"] == NULL THEN LET p["explanation"] = ""
+        IF p.HAS("mode") == 0 OR p["mode"] == NULL THEN LET p["mode"] = "table"
+        IF p.HAS("sql") == 0 OR p["sql"] == NULL THEN LET p["sql"] = ""
+        LET cleanPlan$ = JSON.STRINGIFY(p)
+    CATCH err$
+        // Not JSON or other error, leave it for ParseSqlPlanOrError$ to handle
+    END TRY
+
+    RETURN cleanPlan$
+END
+
+FUNC ExtractJsonContent$(s$)
+    LET start% = INSTR(" " + s$, "{")
+    IF start% == 0 THEN RETURN s$
+    LET start% = start% - 1
+    
+    LET endPos% = 0
+    LET i% = LEN(s$)
+    WHILE i% > start%
+        IF MID$(s$, i%, 1) == "}" THEN
+            LET endPos% = i%
+            BREAK
+        END
+        LET i% = i% - 1
+    END WHILE
+    IF endPos% == 0 THEN RETURN s$
+    RETURN MID$(s$, start% + 1, endPos% - start%)
+END
+
+FUNC NormalizeJsonForParsing$(s$)
+    LET res$ = ""
+    LET inStr% = 0
+    LET esc% = 0
+    LET i% = 1
+    LET l% = LEN(s$)
+    WHILE i% <= l%
+        LET c$ = MID$(s$, i%, 1)
+        IF inStr% == 1 THEN
+            IF esc% == 1 THEN
+                LET res$ = res$ + c$
+                LET esc% = 0
+            ELSE
+                IF c$ == CHR$(92) THEN
+                    LET res$ = res$ + c$
+                    LET esc% = 1
+                ELSE
+                    IF c$ == CHR$(34) THEN
+                        LET res$ = res$ + c$
+                        LET inStr% = 0
+                    ELSE
+                        IF c$ == CHR$(10) THEN
+                            LET res$ = res$ + CHR$(92) + "n"
+                        ELSE
+                            IF c$ == CHR$(13) THEN
+                                LET res$ = res$ + CHR$(92) + "n"
+                                IF i% < l% THEN
+                                    IF MID$(s$, i% + 1, 1) == CHR$(10) THEN LET i% = i% + 1
+                                END
+                            ELSE
+                                LET res$ = res$ + c$
+                            END
+                        END
+                    END
+                END
+            END
+        ELSE
+            IF c$ == CHR$(34) THEN LET inStr% = 1
+            LET res$ = res$ + c$
+        END
+        LET i% = i% + 1
+    END WHILE
+    RETURN res$
+END
+
+FUNC ParseSqlPlanOrError$(planJson$)
+    TRY
+        LET plan = JSON.PARSE(planJson$)
+        
+        // If it's already an error JSON, return it as-is
+        IF plan.HAS("ok") == 1 AND plan["ok"] == 0 THEN
+            RETURN planJson$
+        END
+
+        // Handle dictionary response (standard)
+        IF plan.HAS("sql") == 1 THEN
+            RETURN ""
+        END
+
+        // Handle list response (fallback)
+        IF plan.SIZE() > 0 THEN
+            LET first = plan[1]
+            IF first <> NULL AND first.HAS("sql") == 1 THEN
+                RETURN "" 
+            END
+        END
+    CATCH err$
+        // Not valid JSON
+    END TRY
+
+    RETURN JSON.STRINGIFY({ "ok": false, "error": "ai_parse_error: [" + planJson$ + "]" })
+END

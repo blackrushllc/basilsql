@@ -1,0 +1,46 @@
+#CGI_NO_HEADER
+#include "/api/basilsql-dashboard/cgi/lib/basilsql_config.basil"
+#include "/api/basilsql-dashboard/cgi/lib/basilsql_cgi.basil"
+#include "/web/api/basilsql-dashboard/cgi/lib/basilsql_auth.basil"
+#include "/web/api/basilsql-dashboard/cgi/lib/basilsql_sql_guard.basil"
+#include "/web/api/basilsql-dashboard/cgi/lib/basilsql_ai_sql.basil"
+LET p$ = "aaa";
+PRINTLN "--- BasilSQL Smoke Test: API Plan ---"
+
+    LET p$ = BuildSystemPrompt$();
+    PRINTLN "1. Prompt: ", LEFT$(p$, 120), "..."
+
+    LET plan$ = MakeSqlPlanJson$("How many patients are 90 days past due?");
+    PRINTLN "2a. AI Result: ", LEFT$(plan$, 140), "..."
+    PRINTLN "2b. AI Error: ", AI.LAST_ERROR$
+
+
+    LET sql1$ = "SELECT * FROM patients";
+    IF RejectSelectStar%(sql1$) THEN
+        PRINTLN "3. Blocked SELECT *: [PASS]"
+    END
+
+    LET sql2$ = "SELECT id, ecw_password FROM chiropractors";
+    IF ContainsSensitiveCols%(sql2$) THEN
+        PRINTLN "4. Blocked sensitive: [PASS]"
+    END
+
+    LET sql3$ = "DELETE FROM patients";
+    IF IsReadOnlySql%(sql3$) == 0 THEN
+        PRINTLN "5. Blocked DELETE: [PASS]"
+    END
+
+    LET sql4$ = "SELECT id FROM patients WHERE id = 1";
+    LET s4i$ = EnforceSoftDeletes$(sql4$);
+    IF INSTR(LCASE$(s4i$), "deleted_at is null") > 0 THEN
+        PRINTLN "6. Soft Delete: [PASS]"
+    END
+
+    LET sql5$ = "SELECT id FROM users";
+    LET s5l$ = EnforceLimit$(sql5$, 200);
+    IF INSTR(UCASE$(s5l$), "LIMIT 200") > 0 THEN
+        PRINTLN "7. Limit 200: [PASS]"
+    END
+
+PRINTLN "--- Smoke Test Complete ---"
+

@@ -1,0 +1,189 @@
+REM BasilSQL Config Library
+
+FUNC EnvOr$(key$, fallback$)
+    LET val$ = ENV$(key$);
+    IF LEN(val$) == 0 THEN
+        RETURN fallback$;
+    END
+    RETURN val$;
+END
+
+FUNC BasilsqlDsn$()
+    RETURN EnvOr$("BASILSQL_DSN", "");
+END
+
+FUNC BasilsqlRootCertPath$()
+    RETURN ENV$("BASILSQL_RDS_CA_PATH");
+END
+
+FUNC BasilsqlMaxRows%()
+    LET val$ = ENV$("BASILSQL_MAX_ROWS");
+    LET m% = 0;
+    IF LEN(val$) == 0 THEN
+        LET m% = 200;
+    ELSE
+        LET m% = VAL(val$);
+    END
+    IF m% > 1000 THEN
+        LET m% = 1000;
+    END
+    IF m% < 1 THEN
+        LET m% = 1;
+    END
+    RETURN m%;
+END
+
+FUNC BasilsqlApiToken$()
+    RETURN EnvOr$("BASILSQL_API_TOKEN", "");
+END
+
+FUNC BasilsqlSchemaText$()
+    LET path$ = ENV$("BASILSQL_SCHEMA_PATH")
+    IF LEN(path$) == 0 THEN LET path$ = "web/api/basilsql-dashboard/docs/BASILSQL_SCHEMA_QUICKREF.md"
+    LET h% = FOPEN(path$, "r")
+    IF h% < 0 AND LEN(ENV$("BASILSQL_SCHEMA_PATH")) == 0 THEN
+        LET path$ = "../docs/BASILSQL_SCHEMA_QUICKREF.md"
+        LET h% = FOPEN(path$, "r")
+    END
+    IF h% < 0 AND LEN(ENV$("BASILSQL_SCHEMA_PATH")) == 0 THEN
+        LET path$ = "../../docs/BASILSQL_SCHEMA_QUICKREF.md"
+        LET h% = FOPEN(path$, "r")
+    END
+    IF h% < 0 AND LEN(ENV$("BASILSQL_SCHEMA_PATH")) == 0 THEN
+        LET path$ = "../../../docs/BASILSQL_SCHEMA_QUICKREF.md"
+        LET h% = FOPEN(path$, "r")
+    END
+    IF h% < 0 THEN RETURN ""
+    LET schema$ = FREAD$(h%, 100000)
+    FCLOSE(h%)
+    RETURN schema$
+END
+
+FUNC BasilsqlKnowledgeText$()
+    LET path$ = ENV$("BASILSQL_KNOWLEDGE_PATH")
+    IF LEN(path$) == 0 THEN LET path$ = "web/api/basilsql-dashboard/cgi/lib/basilsql_ai_knowledge.txt"
+    LET h% = FOPEN(path$, "r")
+    IF h% < 0 AND LEN(ENV$("BASILSQL_KNOWLEDGE_PATH")) == 0 THEN
+        LET path$ = "basilsql_ai_knowledge.txt"
+        LET h% = FOPEN(path$, "r")
+    END
+    IF h% < 0 AND LEN(ENV$("BASILSQL_KNOWLEDGE_PATH")) == 0 THEN
+        LET path$ = "lib/basilsql_ai_knowledge.txt"
+        LET h% = FOPEN(path$, "r")
+    END
+    IF h% < 0 AND LEN(ENV$("BASILSQL_KNOWLEDGE_PATH")) == 0 THEN
+        LET path$ = "../lib/basilsql_ai_knowledge.txt"
+        LET h% = FOPEN(path$, "r")
+    END
+    IF h% < 0 THEN RETURN ""
+    LET txt$ = FREAD$(h%, 100000)
+    FCLOSE(h%)
+    RETURN txt$
+END
+
+FUNC BasilsqlReportsText$()
+    LET path$ = "web/assets/reports.json"
+    LET h% = FOPEN(path$, "r")
+    IF h% < 0 THEN
+        LET path$ = "../../../../assets/reports.json"
+        LET h% = FOPEN(path$, "r")
+    END
+    IF h% < 0 THEN
+        LET path$ = "../../../assets/reports.json"
+        LET h% = FOPEN(path$, "r")
+    END
+    IF h% < 0 THEN
+        LET path$ = "../../assets/reports.json"
+        LET h% = FOPEN(path$, "r")
+    END
+    IF h% < 0 THEN RETURN ""
+    LET txt$ = FREAD$(h%, 100000)
+    FCLOSE(h%)
+    RETURN txt$
+END
+
+FUNC BasilsqlKnowledgeWritePath$()
+    LET path$ = ENV$("BASILSQL_KNOWLEDGE_PATH")
+    IF LEN(path$) == 0 THEN LET path$ = "web/api/basilsql-dashboard/cgi/lib/basilsql_ai_knowledge.txt"
+    LET h% = FOPEN(path$, "r")
+    IF h% < 0 AND LEN(ENV$("BASILSQL_KNOWLEDGE_PATH")) == 0 THEN
+        LET path$ = "basilsql_ai_knowledge.txt"
+        LET h% = FOPEN(path$, "r")
+    END
+    IF h% < 0 AND LEN(ENV$("BASILSQL_KNOWLEDGE_PATH")) == 0 THEN
+        LET path$ = "lib/basilsql_ai_knowledge.txt"
+        LET h% = FOPEN(path$, "r")
+    END
+    IF h% < 0 AND LEN(ENV$("BASILSQL_KNOWLEDGE_PATH")) == 0 THEN
+        LET path$ = "../lib/basilsql_ai_knowledge.txt"
+        LET h% = FOPEN(path$, "r")
+    END
+    IF h% >= 0 THEN FCLOSE(h%)
+    RETURN path$
+END
+
+FUNC BasilsqlSchemaWritePath$()
+    LET path$ = ENV$("BASILSQL_SCHEMA_PATH")
+    IF LEN(path$) == 0 THEN LET path$ = "web/api/basilsql-dashboard/docs/BASILSQL_SCHEMA_QUICKREF.md"
+    LET h% = FOPEN(path$, "r")
+    IF h% < 0 AND LEN(ENV$("BASILSQL_SCHEMA_PATH")) == 0 THEN
+        LET path$ = "../docs/BASILSQL_SCHEMA_QUICKREF.md"
+        LET h% = FOPEN(path$, "r")
+    END
+    IF h% < 0 AND LEN(ENV$("BASILSQL_SCHEMA_PATH")) == 0 THEN
+        LET path$ = "../../docs/BASILSQL_SCHEMA_QUICKREF.md"
+        LET h% = FOPEN(path$, "r")
+    END
+    IF h% < 0 AND LEN(ENV$("BASILSQL_SCHEMA_PATH")) == 0 THEN
+        LET path$ = "../../../docs/BASILSQL_SCHEMA_QUICKREF.md"
+        LET h% = FOPEN(path$, "r")
+    END
+    IF h% >= 0 THEN FCLOSE(h%)
+    RETURN path$
+END
+FUNC BasilsqlAiModel$()
+    RETURN EnvOr$("BASILSQL_AI_MODEL", "gpt-4o");
+END
+
+FUNC BasilsqlSimpleHash$(s$)
+    LET sum = 0
+    LET l% = LEN(s$)
+    IF l% == 0 THEN RETURN "0_0"
+    FOR i% = 1 TO l% STEP 20
+        LET sum = (sum + ASC(MID$(s$, i%, 1))) MOD 1000000
+    NEXT
+    RETURN STR$(l%) + "_" + STR$(sum)
+END
+
+FUNC BasilsqlKnowledgeVersion$()
+    LET s$ = BasilsqlSchemaText$()
+    LET k$ = BasilsqlKnowledgeText$()
+    RETURN BasilsqlSimpleHash$(s$) + "-" + BasilsqlSimpleHash$(k$)
+END
+
+FUNC GetLastKbVersion$(convId$)
+    IF LEN(convId$) == 0 THEN RETURN ""
+    LET path$ = ".basil/basilsql/conversations/kb_version_" + convId$ + ".txt"
+    LET h% = FOPEN(path$, "r")
+    IF h% < 0 THEN RETURN ""
+    LET v$ = FREAD$(h%, 100)
+    FCLOSE(h%)
+    RETURN TRIM$(v$)
+END
+
+SUB BasilsqlConfigureDb(db@)
+    LET c$ = BasilsqlRootCertPath$();
+    IF LEN(c$) > 0 THEN
+        LET db@.RootCertPath$ = c$;
+    END
+    LET db@.CommandTimeoutMs% = 30000;
+END
+SUB SetLastKbVersion(convId$, version$)
+    MKDIRS%(".basil/basilsql/conversations/")
+    LET path$ = ".basil/basilsql/conversations/kb_version_" + convId$ + ".txt"
+    LET h% = FOPEN(path$, "w")
+    IF h% >= 0 THEN
+        FWRITELN(h%, version$)
+        FCLOSE(h%)
+    END
+END

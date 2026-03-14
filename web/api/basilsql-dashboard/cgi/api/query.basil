@@ -1,0 +1,111 @@
+#CGI_NO_HEADER
+#include "../lib/basilsql_config.basil"
+#include "../lib/basilsql_cgi.basil"
+#include "../lib/basilsql_auth.basil"
+#include "../lib/basilsql_sql_guard.basil"
+#include "../lib/basilsql_ai_sql.basil"
+
+  // POST /api/query
+  // Maps natural language to SQL and returns results
+
+  // 1) Auth
+  IF RequireAuth%() == 0 THEN
+      EmitAuthError();
+      EXIT
+  END
+
+  // 2) Body
+  LET b$ = ReadRequestBody$();
+  IF LEN(b$) == 0 THEN
+      SendJson(400, "{\"ok\":false,\"error\":\"empty_request\"}");
+      EXIT
+  END
+
+  LET body = JSON.PARSE(b$)
+  IF body == NULL THEN
+      SendJson(400, "{\"ok\":false,\"error\":\"bad_request_json\"}");
+      EXIT
+  END
+  
+  LET prompt$ = body.GET("prompt", "")
+  LET kind$ = body.GET("kind", "table")
+  LET conversation_id$ = body.GET("conversation_id", "")
+  IF conversation_id$ == NULL OR conversation_id$ == "null" THEN LET conversation_id$ = ""
+  LET model$ = body.GET("model", "")
+  IF model$ == NULL OR model$ == "null" THEN LET model$ = ""
+  LET limit = body.GET("limit", BasilsqlMaxRows%())
+
+  IF LEN(prompt$) == 0 THEN
+      SendJson(400, "{\"ok\":false,\"error\":\"bad_request_missing_prompt\"}");
+      EXIT
+  END
+
+  // 3) AI Plan
+  LET plan$ = MakeSqlPlanJson$(prompt$, conversation_id$, limit, model$, kind$);
+  LET err$ = ParseSqlPlanOrError$(plan$);
+  IF LEN(err$) > 0 THEN
+      SendJson(200, err$);
+      EXIT
+  END
+
+  // 4) Extract and Guardrails
+  LET plan = JSON.PARSE(plan$)
+  LET sql$ = plan["sql"];
+  IF sql$ == NULL THEN
+      SendJson(500, "{\"ok\":false,\"error\":\"ai_plan_error\"}");
+      EXIT
+  END
+  
+  LET val$ = ValidateSqlOrError$(sql$);
+  IF LEN(val$) > 0 THEN
+      SendJson(200, val$);
+      EXIT
+  END
+
+  LET sql$ = EnforceSoftDeletes$(sql$);
+  LET sql$ = EnforceLimit$(sql$, limit);
+
+  // 5) Execute DB
+  LET rows$ = "[]";
+  LET dbErr$ = "";
+  TRY
+      DIM db@ AS DB_MYSQL(BasilsqlDsn$());
+      BasilsqlConfigureDb(db@);
+      LET params@ = plan["params"]
+      LET rows$ = db@.Query$(sql$, params@);
+  CATCH e$
+      LET dbErr$ = e$;
+  END TRY
+
+  IF LEN(dbErr$) > 0 THEN
+      SendJson(500, "{\"ok\":false,\"error\":\"sql_error\"}");
+      EXIT
+  END
+
+  // 6) Artifact Persistence
+  LET aid$ = "A" + TRIM$(STR$(LEN(prompt$) + LEN(sql$)));
+  MKDIRS%(".basil/basilsql/artifacts/");
+  LET h% = FOPEN(".basil/basilsql/artifacts/" + aid$ + ".json", "w");
+  IF h% >= 0 THEN
+      FWRITELN(h%, "{\"sql\":\"" + sql$ + "\",\"rows\":" + rows$ + "}");
+      FCLOSE(h%);
+  END
+
+  // 7) Response
+  TRY
+      LET rowsObj = JSON.PARSE(rows$)
+      LET resObj = {
+          "ok": true,
+          "artifact_id": aid$,
+          "sql": sql$,
+          "kind": plan.GET("mode", kind$),
+          "title": plan.GET("title", ""),
+          "explanation": plan.GET("explanation", ""),
+          "columns": plan.GET("columns", []),
+          "rows": rowsObj,
+          "kb_updated": plan.GET("kb_updated", 0)
+      }
+      SendJson(200, JSON.STRINGIFY(resObj));
+  CATCH e$
+      SendJson(500, "{\"ok\":false,\"error\":\"response_serialization_error\"}");
+  END TRY

@@ -1,0 +1,25 @@
+{
+  "suggested_questions": [
+    "Please show me all chiro's or mri's that referred patients to us in the first 6 months of 2025 and based on volume of patients show me which ones have not done business at all in the past 6 months?",
+    "Please show me all chiro's or mri's that referred patients to us in the past 12 months chronologically by volume of patients",
+    "What percent of no shows patients did we have over the past 12 months?",
+    "Of the patients we billed what's our average reimbursement for the first 6 months of 2025?",
+    "Of the patients we billed what's our average reimbursement for the last 6 months of 2025?",
+    "Show me a pie chart of the top 5 chiro's by volume of fully reimbursed patients in the past 12 months?"
+  ],
+  "kpis": [
+    {
+      "label": "Total Patients",
+      "query": "SELECT COUNT(*) as total FROM patients WHERE deleted_at IS NULL"
+    },
+    {
+      "label": "Active Chiropractors",
+      "query": "SELECT COUNT(*) as total FROM chiropractors WHERE status = 1"
+    },
+    {
+      "label": "Total Balance",
+      "query": "SELECT SUM(balance) as total FROM patients WHERE deleted_at IS NULL",
+      "format": "currency"
+    }
+  ]
+}

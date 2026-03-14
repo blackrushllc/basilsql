@@ -1,0 +1,69 @@
+# BasilSQL AI Knowledge Base & Caveats
+
+## Lexicon, synomyms, conventions
+- "Reimbursement" = "paid"
+- "Chiros, Chiropractors, Providers, or MRI/MRI's" = "chiropractors"
+- "Attorneys, Lawyers, Attys, Atty, Law Firm" = law firms listed in "attorney_masters"
+- "Patients, Referrals, Customers" = "patients"
+
+## General Database Rules
+- **Reseller Relationship**: In all tables, where present, `reseller_id` relates to the `resellers` table.
+- **White-labeling (app_id)**: 
+  - `app_id` refers to a white-label service.
+  - `app_id = '9'` means "Johnson" or "Johnson Clinic".
+  - `app_id` is blank, null, or 0 for all other patients.
+
+## Patients Table Caveats
+- **Dates**:
+  - Use `dosa` as the primary 'Date of Service' or 'Appointment Date', or general 'patient date'.
+  - `dosa` (Date of Service Actual) is a date field.
+  - 'date_requested' is a varchar text field which contains the appointment date
+  - Date of Birth is in `dob` (varchar) and `date_dob` (date).
+- **No-Shows**: Filter where `ns = 1` indicates a No Show.
+- **Billing & Reimbursement**:
+  - **Billed**: `is_billed_emc = 'Yes'` or `'1'`.
+  - **Fully Reimbursed**: `is_billed_emc = 'Yes'` AND `balance_emc = 0` AND `payment1_emc > 0`.
+  - **Reimbursement Amount**: Use `payment1_emc`.
+- **Soft Deletes**: Always include `deleted_at IS NULL`.
+- **Relationships**:
+  - Do NOT relate `patients` to `users` directly for provider info.
+  - Chiropractor/Provider: Identified via `referring_chiro` or `chiroid` (links to `chiropractors.id`).
+  - Doctor/EMC Provider: Identified via `facility_name` or `emc_location` in `patients` table.
+- **Reliability**: 
+  - Ignore: `dos`, `date_sent`, `amount_billed`, `status`, `payment1`, `date2`, `payment2`, `date3`, `payment3`, `date4`, `balance`.
+  - Use for Finance: `adjustment`, `amount_billed_emc`, `payment1_emc`, `balance_emc`, `amount_settled`, `amount_being_offered`, `payment1_type`.
+  - `is_billed_emc` is "Yes" or "No".
+- **Unreliable Keys**: `user_id`, `ortho_id`, `chiro_id`, and `mri_id` are NOT reliable for table relationships.
+
+## Chiropractors Table Caveats
+- **Fields**: Use `location` for the chiropractor's facility/business name. Do NOT use `facility_name` in the `chiropractors` table as it is unreliable; use `location` instead.
+- **Providers**: The `chiros` table contains ALL providers, while `chiropractors` only contains ACTIVE ones.
+- **Hierarchy**: `chiropractorid` relates to the `id` of the parent chiropractor or self if they are the parent.
+- **User Link**: `ecw_username` matches the `username` in the `users` table.
+
+## Example SQL Queries (General Patterns)
+- **Churn Analysis (lost providers)**:
+  ```sql
+  SELECT c.id, c.location FROM chiropractors c
+  WHERE EXISTS (SELECT 1 FROM patients p WHERE p.chiroid = c.id AND p.dosa BETWEEN '2024-01-01' AND '2024-06-30')
+  AND NOT EXISTS (SELECT 1 FROM patients p WHERE p.chiroid = c.id AND p.dosa >= '2024-07-01')
+  AND c.deleted_at IS NULL;
+  ```
+- **No-Show Percentage**:
+  ```sql
+  SELECT DATE_FORMAT(dosa, '%Y-%m') AS month, ROUND(SUM(CASE WHEN ns = 1 THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 2) AS no_show_percentage
+  FROM patients WHERE deleted_at IS NULL GROUP BY month;
+  ```
+- **Average Reimbursement**:
+  ```sql
+  SELECT facility_name, ROUND(AVG(payment1_emc), 2) AS avg_paid FROM patients
+  WHERE is_billed_emc = 'Yes' AND deleted_at IS NULL GROUP BY facility_name;
+  ```
+
+## Lawyers / Attorneys
+- Identified in `patients` table via: `name_law_firm`, `email_law_firm`, `first_name_law_firm`, `last_name_law_firm`.
+- Also see `attorney_masters` table.
+
+
+
+

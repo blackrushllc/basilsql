@@ -1,0 +1,68 @@
+#CGI_NO_HEADER
+#include "../lib/basilsql_config.basil"
+#include "../lib/basilsql_cgi.basil"
+#include "../lib/basilsql_auth.basil"
+
+  // GET /api/dashboard/kpis
+  // Returns aggregated KPI data
+
+  // 1) Auth
+  IF RequireAuth%() == 0 THEN
+      EmitAuthError();
+      EXIT
+  END
+
+  // 2) Execute DB Queries
+  LET kpis$ = "[]";
+  LET dbErr$ = "";
+  TRY
+      DIM db@ AS DB_MYSQL(BasilsqlDsn$());
+      BasilsqlConfigureDb(db@);
+
+      LET reports$ = BasilsqlReportsText$();
+      IF LEN(reports$) == 0 THEN
+          SendJson(500, "{\"ok\":false,\"error\":\"reports_config_missing\"}");
+          EXIT
+      END
+      
+      DIM reports AS JSON_DATA(reports$)
+      LET kpiDefs = reports["kpis"]
+      IF kpiDefs == NULL THEN
+          SendJson(500, "{\"ok\":false,\"error\":\"kpi_definitions_missing\"}");
+          EXIT
+      END
+
+      LET kpiResults$ = "["
+      FOR i% = 1 TO LEN(kpiDefs)
+          LET def = kpiDefs[i%]
+          LET label$ = def["label"]
+          LET sql$ = def["query"]
+          
+          LET r$ = db@.Query$(sql$);
+          DIM rows AS JSON_DATA(r$)
+          
+          LET val$ = "0"
+          IF LEN(rows) > 0 THEN
+              // Get the first value of the first row
+              LET firstRow = rows[1]
+              LET keys = JSON.KEYS(firstRow)
+              IF LEN(keys) > 0 THEN
+                  LET val$ = TRIM$(STR$(firstRow[keys[1]]))
+              END
+          END
+          
+          IF i% > 1 THEN LET kpiResults$ = kpiResults$ + ","
+          LET kpiResults$ = kpiResults$ + "{\"label\":\"" + label$ + "\",\"value\":" + val$ + "}"
+      NEXT
+      LET kpiResults$ = kpiResults$ + "]"
+      LET kpis$ = kpiResults$
+  CATCH e$
+      LET dbErr$ = e$;
+  END TRY
+
+  IF LEN(dbErr$) > 0 THEN
+      SendJson(500, "{\"ok\":false,\"error\":\"sql_error\",\"details\":\"" + dbErr$ + "\"}");
+      EXIT
+  END
+
+  SendJson(200, "{\"ok\":true,\"kpis\":" + kpis$ + ",\"timestamp\":\"" + ENV$("DATE_LOCAL") + " " + ENV$("TIME_LOCAL") + "\"}");

@@ -1,0 +1,194 @@
+REM BasilSQL AI Chat Library
+REM Depends on basilsql_config.basil
+
+FUNC BuildChatSystemPrompt$()
+    LET schema$ = BasilsqlSchemaText$()
+    LET knowledge$ = BasilsqlKnowledgeText$()
+    LET p$ = "You are a helpful assistant for the BasilSQL Dashboard, currently responding within the main CHAT dialog. You help users understand their medical data and provide conversational support.\n\n"
+    LET p$ = p$ + "Schema reference:\n" + schema$ + "\n"
+    IF LEN(knowledge$) > 0 THEN
+        LET p$ = p$ + "ADDITIONAL USER KNOWLEDGE (AI ONBOARDING):\n" + knowledge$ + "\n"
+    END
+    LET p$ = p$ + "Rules:\n"
+    LET p$ = p$ + "- ALWAYS output valid JSON.\n"
+    LET p$ = p$ + "- IMPORTANT: Escape all newlines in the 'text' field as '\\n'. Do NOT use literal line breaks inside JSON string values.\n"
+    LET p$ = p$ + "- Format: { \"text\": \"your_response\", \"suggested_action\": null | { \"action\": \"open_window\", \"type\": \"table\"|\"summary\"|\"chart\", \"prompt\": \"prompt_for_new_window\" } }\n"
+    LET p$ = p$ + "- Use this conversational format {text, suggested_action} for all responses in this dialog.\n"
+    LET p$ = p$ + "- Do NOT include any conversational filler outside the JSON block.\n"
+    LET p$ = p$ + "- Use 'suggested_action' whenever the user's request (including follow-ups) is best served by a new data visualization or a detailed table.\n"
+    LET p$ = p$ + "- 'suggested_action' types:\n"
+    LET p$ = p$ + "  - 'table': For raw data or detailed lists.\n"
+    LET p$ = p$ + "  - 'chart': For trends, distributions, or comparisons (histograms, pie charts).\n"
+    LET p$ = p$ + "  - 'summary': For printable, formatted reports or simplified text-based analysis.\n"
+    LET p$ = p$ + "- Context Awareness: You may receive CONTEXT DATA containing previous SQL and result summaries. Use this to handle follow-up questions like 'Can you break that down by...' or 'Show me the details for the first one'.\n"
+    LET p$ = p$ + "- In the 'text' field, provide a clear, helpful explanation. Use Markdown if it helps readability.\n"
+    LET p$ = p$ + "- Be concise but thorough.\n"
+    RETURN p$
+END
+
+FUNC MakeChatResponseJson$(userPrompt$, conversationId$, context$, requestedModel$)
+    IF AI.MODERATE%(userPrompt$) == 1 THEN
+        RETURN "{\"ok\":false,\"error\":\"blocked_by_moderation\"}"
+    END
+
+    LET currentV$ = BasilsqlKnowledgeVersion$()
+    LET lastV$ = GetLastKbVersion$(conversationId$)
+    LET kbUpdated% = 0
+    IF LEN(lastV$) == 0 OR lastV$ <> currentV$ THEN
+        LET kbUpdated% = 1
+    END
+
+    LET sys$ = BuildChatSystemPrompt$()
+    LET model$ = requestedModel$
+    IF LEN(model$) == 0 THEN LET model$ = BasilsqlAiModel$()
+
+    LET fullPrompt$ = userPrompt$
+    IF LEN(context$) > 0 THEN
+        LET fullPrompt$ = "CONTEXT DATA:\n" + context$ + "\n\nUSER QUESTION:\n" + userPrompt$
+    END
+
+    // Only prepend the full system prompt if it's new or changed.
+    IF kbUpdated% == 1 THEN
+        LET fullPrompt$ = sys$ + "\n\n" + fullPrompt$
+    END
+
+    LET opts = {
+        "system": sys$,
+        "max_tokens": 1000,
+        "model": model$,
+        "timeout_ms": 120000
+    }
+
+    // If knowledge is already in history, use a minimal system prompt to save tokens.
+    IF kbUpdated% == 0 THEN
+        LET opts["system"] = "You are a helpful assistant for the BasilSQL Dashboard. (Knowledge already in context)"
+    END
+
+    // Some models (o1, o3, gpt-5) do not support temperature and need more time
+    IF LEFT$(model$, 2) == "o1" OR LEFT$(model$, 2) == "o3" OR model$ == "gpt-5" THEN
+        LET opts["timeout_ms"] = 300000 // 5 minutes for reasoning
+    ELSE
+        LET opts["temperature"] = 0.3
+    END
+
+    IF LEN(ENV$("DEBUG_AI")) > 0 THEN
+        PRINTLN "[DEBUG] Chat Prompt: ", fullPrompt$
+        PRINTLN "[DEBUG] AI Options: ", JSON.STRINGIFY(opts)
+    END
+
+    LET response$ = ""
+    LET err$ = ""
+    LET attempts% = 0
+    WHILE attempts% < 2
+        LET response$ = AI.CHAT$(fullPrompt$, conversationId$, JSON.STRINGIFY(opts))
+        LET err$ = AI.LAST_ERROR$
+        IF LEN(err$) == 0 THEN BREAK
+        
+        // Retry only on timeout, rate limit, or general network error
+        LET isRetryable% = 0
+        IF INSTR(" " + err$, "timeout") > 0 THEN LET isRetryable% = 1
+        IF INSTR(" " + err$, "429") > 0 THEN LET isRetryable% = 1
+        IF INSTR(" " + err$, "Network Error") > 0 THEN LET isRetryable% = 1
+        
+        IF isRetryable% == 0 THEN BREAK
+        
+        LET attempts% = attempts% + 1
+        IF attempts% < 2 THEN
+            IF LEN(ENV$("DEBUG_AI")) > 0 THEN PRINTLN "[DEBUG] AI call failed (", err$, "), retrying (attempt ", attempts%, ")..."
+            SLEEP 2000 * attempts%
+        END
+    END WHILE
+
+    IF LEN(err$) > 0 THEN
+        RETURN JSON.STRINGIFY({ "ok": false, "error": "ai_error: [" + err$ + "]" })
+    END
+
+    IF kbUpdated% == 1 THEN
+        SetLastKbVersion(conversationId$, currentV$)
+    END
+
+    // Clean up response (AI sometimes wraps in backticks or adds chatter)
+    LET response$ = ExtractJsonContent$(response$)
+    LET response$ = NormalizeJsonForParsing$(response$)
+    LET response$ = TRIM$(response$)
+
+    REM Check if it's valid JSON. If not, wrap it.
+    TRY
+        LET parsedResponse = JSON.PARSE(response$)
+        IF parsedResponse.HAS("text") == 0 THEN
+            LET response$ = JSON.STRINGIFY({ "text": response$, "suggested_action": NULL })
+        END
+    CATCH err$
+        LET response$ = JSON.STRINGIFY({ "text": response$, "suggested_action": NULL })
+    END TRY
+
+    RETURN JSON.STRINGIFY({
+        "ok": true,
+        "response": JSON.PARSE(response$),
+        "conversation_id": conversationId$,
+        "kb_updated": (kbUpdated% == 1)
+    })
+END
+
+FUNC ExtractJsonContent$(s$)
+    LET start% = INSTR(" " + s$, "{")
+    IF start% == 0 THEN RETURN s$
+    LET start% = start% - 1
+    
+    LET endPos% = 0
+    LET i% = LEN(s$)
+    WHILE i% > start%
+        IF MID$(s$, i%, 1) == "}" THEN
+            LET endPos% = i%
+            BREAK
+        END
+        LET i% = i% - 1
+    END WHILE
+    IF endPos% == 0 THEN RETURN s$
+    RETURN MID$(s$, start% + 1, endPos% - start%)
+END
+
+FUNC NormalizeJsonForParsing$(s$)
+    LET res$ = ""
+    LET inStr% = 0
+    LET esc% = 0
+    LET i% = 1
+    LET l% = LEN(s$)
+    WHILE i% <= l%
+        LET c$ = MID$(s$, i%, 1)
+        IF inStr% == 1 THEN
+            IF esc% == 1 THEN
+                LET res$ = res$ + c$
+                LET esc% = 0
+            ELSE
+                IF c$ == CHR$(92) THEN
+                    LET res$ = res$ + c$
+                    LET esc% = 1
+                ELSE
+                    IF c$ == CHR$(34) THEN
+                        LET res$ = res$ + c$
+                        LET inStr% = 0
+                    ELSE
+                        IF c$ == CHR$(10) THEN
+                            LET res$ = res$ + CHR$(92) + "n"
+                        ELSE
+                            IF c$ == CHR$(13) THEN
+                                LET res$ = res$ + CHR$(92) + "n"
+                                IF i% < l% THEN
+                                    IF MID$(s$, i% + 1, 1) == CHR$(10) THEN LET i% = i% + 1
+                                END
+                            ELSE
+                                LET res$ = res$ + c$
+                            END
+                        END
+                    END
+                END
+            END
+        ELSE
+            IF c$ == CHR$(34) THEN LET inStr% = 1
+            LET res$ = res$ + c$
+        END
+        LET i% = i% + 1
+    END WHILE
+    RETURN res$
+END

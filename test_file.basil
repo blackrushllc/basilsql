@@ -1,0 +1,3 @@
+LET path$ = "web/api/basilsql-dashboard/docs/BASILSQL_SCHEMA_QUICKREF.md"
+PRINT "FSIZE: ", FSIZE(path$)
+PRINT "FMTIME: ", FMTIME$(path$)

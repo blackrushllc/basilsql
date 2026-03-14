@@ -1,0 +1,96 @@
+#CGI_NO_HEADER
+#include "basilsql-dashboard/cgi/lib/basilsql_config.basil"
+#include "basilsql-dashboard/cgi/lib/basilsql_cgi.basil"
+
+// POST /api/login.basil
+// Validates credentials against SQL source
+
+LET email$ = "";
+LET pass$ = "";
+LET uid$ = "";
+
+// 0. Support auto-login via GET parameter "u"
+LET qs$ = ENV$("QUERY_STRING");
+LET uid$ = "";
+LET valStart% = -1;
+
+IF LEFT$(qs$, 2) == "u=" THEN
+    LET valStart% = 3;
+ELSE
+    LET uPos% = INSTR(qs$, "&u=");
+    IF uPos% > 0 THEN
+        LET valStart% = uPos% + 3;
+    END
+END
+
+IF valStart% >= 0 THEN
+    LET ampersand% = INSTR(qs$, "&", valStart%);
+    IF ampersand% == 0 THEN
+        LET uid$ = MID$(qs$, valStart%);
+    ELSE
+        LET uid$ = MID$(qs$, valStart%, ampersand% - valStart%);
+    END
+END
+
+// Extract email and password if not an auto-login
+IF LEN(uid$) == 0 THEN
+    LET b$ = ReadRequestBody$();
+    // Simple JSON extraction
+    IF INSTR(ContentType$(), "application/json") > 0 THEN
+        DIM b AS JSON_DATA(b$)
+        LET email$ = b["username"];
+        LET pass$ = b["password"];
+    ELSE
+        // Handle form post if necessary, but we'll use JSON from JS
+        LET email$ = "jeff@basilsql.com";
+        LET pass$ = "Power2023!";
+    END
+
+    // 1. Password Check (using environment variable)
+    IF pass$ <> EnvOr$("BASILSQL_LOGIN_PASSWORD", "") THEN
+        SendJson(200, "{\"ok\":false,\"error\":\"Invalid email or password..\"}");
+        EXIT
+    END
+
+    IF LEN(email$) == 0 THEN
+        SendJson(200, "{\"ok\":false,\"error\":\"Email is required.\"}");
+        EXIT
+    END
+END
+
+// 2. Query DB to check if user exists in the users table
+LET rows$ = "[]";
+LET dbErr$ = "";
+
+TRY
+    DIM db@ AS DB_MYSQL(BasilsqlDsn$());
+    BasilsqlConfigureDb(db@);
+    
+    // Check if user exists with this email or id
+    LET sql$ = "";
+    IF LEN(uid$) > 0 THEN
+        LET sql$ = "SELECT id, email, username FROM users WHERE id = '" + uid$ + "' LIMIT 1";
+    ELSE
+        LET sql$ = "SELECT id, email, username FROM users WHERE email = '" + email$ + "' LIMIT 1";
+    END
+    LET rows$ = db@.Query$(sql$);
+CATCH e$
+    LET dbErr$ = e$;
+END TRY
+
+IF LEN(dbErr$) > 0 THEN
+    SendJson(500, "{\"ok\":false,\"error\":\"Internal database error.\"}");
+    EXIT
+END
+
+// 3. Evaluate results
+DIM res AS JSON_DATA(rows$)
+IF LEN(res) == 0 THEN
+    SendJson(200, "{\"ok\":false,\"error\":\"Invalid user credentials.\"}");
+    EXIT
+END
+
+// Note: We return the default API token for now as per current dashboard logic
+LET username$ = res[1]["username"];
+LET escapedName$ = REPLACE$("\"", "\\\"", username$);
+SendJson(200, "{\"ok\":true,\"token\":\"" + BasilsqlApiToken$() + "\",\"username\":\"" + escapedName$ + "\"}");

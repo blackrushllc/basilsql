@@ -1,0 +1,3 @@
+LET p = {}
+LET p["test"] = (1 == 1)
+PRINT JSON.STRINGIFY(p)

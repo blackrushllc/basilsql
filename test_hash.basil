@@ -1,0 +1,3 @@
+PRINT "SHA1 of 'hello': ", SHA1$("hello")
+PRINT "MD5 of 'hello': ", MD5$("hello")
+PRINT "HASH of 'hello': ", HASH$("hello")

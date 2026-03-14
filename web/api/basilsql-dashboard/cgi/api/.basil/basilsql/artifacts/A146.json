@@ -1,0 +1,1 @@
+{"sql":"SELECT COUNT(*) FROM patients WHERE name LIKE ? AND deleted_at IS NULL LIMIT 200","rows":[{"COUNT(*)":5912}]}
